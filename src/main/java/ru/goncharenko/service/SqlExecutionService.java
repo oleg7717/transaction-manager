@@ -98,6 +98,7 @@ public class SqlExecutionService {
 			sessionService.commitTransaction(userId);
 			message = "Transaction commited successfully";
 		}
+		sessionService.closeUserSession(userId);
 
 		return SqlExecutionResult.success(message);
 	}
@@ -110,6 +111,7 @@ public class SqlExecutionService {
 			sessionService.rollbackTransaction(userId);
 			message = "Transaction rolled back successfully";
 		}
+		sessionService.closeUserSession(userId);
 
 		return SqlExecutionResult.success(message);
 	}

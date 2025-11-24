@@ -45,7 +45,6 @@ public class SessionService {
 		if (transaction != null && transaction.isActive()) {
 			transaction.commit();
 			userTransactions.remove(userId);
-			closeUserSession(userId);
 		}
 	}
 
@@ -54,7 +53,6 @@ public class SessionService {
 		if (transaction != null && transaction.isActive()) {
 			transaction.rollback();
 			userTransactions.remove(userId);
-			closeUserSession(userId);
 		}
 	}
 
