@@ -120,8 +120,4 @@ public class SqlExecutionService {
 
 		return new TransactionStatus(userId, sessionOpen, hasTransaction);
 	}
-
-	public void closeUserSession(String userId) {
-		sessionService.closeUserSession(userId);
-	}
 }

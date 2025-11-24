@@ -45,6 +45,7 @@ public class SessionService {
 		if (transaction != null && transaction.isActive()) {
 			transaction.commit();
 			userTransactions.remove(userId);
+			closeUserSession(userId);
 		}
 	}
 
@@ -53,21 +54,15 @@ public class SessionService {
 		if (transaction != null && transaction.isActive()) {
 			transaction.rollback();
 			userTransactions.remove(userId);
+			closeUserSession(userId);
 		}
 	}
 
 	public void closeUserSession(String userId) {
-		try {
-			Session session = userSessions.get(userId);
-			if (session != null && session.isOpen()) {
-				if (hasActiveTransaction(userId)) {
-					rollbackTransaction(userId);
-				}
-				session.close();
-				userSessions.remove(userId);
-			}
-		} catch (SQLException e) {
-			log.error("Failed to close connection for user: " + userId);
+		Session session = userSessions.get(userId);
+		if (session != null && session.isOpen()) {
+			session.close();
+			userSessions.remove(userId);
 		}
 	}
 
