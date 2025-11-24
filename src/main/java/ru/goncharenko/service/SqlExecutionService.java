@@ -2,11 +2,7 @@ package ru.goncharenko.service;
 
 import jakarta.persistence.Tuple;
 import jakarta.persistence.TupleElement;
-import org.hibernate.HibernateError;
-import org.hibernate.HibernateException;
 import org.hibernate.Session;
-import org.hibernate.SessionFactory;
-import org.hibernate.Transaction;
 import org.springframework.stereotype.Component;
 import ru.goncharenko.dto.SqlExecutionResult;
 import ru.goncharenko.dto.TransactionStatus;
@@ -22,12 +18,10 @@ import java.util.Set;
 @Component
 public class SqlExecutionService {
 	private final SessionService sessionService;
-	private final SessionFactory sessionFactory;
 	private static final Set<String> TRANSACTIONAL_KEYWORDS = Set.of("INSERT", "UPDATE", "DELETE");
 
-	SqlExecutionService(SessionService sessionService, SessionFactory sessionFactory) {
+	SqlExecutionService(SessionService sessionService) {
 		this.sessionService = sessionService;
-		this.sessionFactory = sessionFactory;
 	}
 
 	public SqlExecutionResult executeQuery(String sql, String userId) {
@@ -57,32 +51,6 @@ public class SqlExecutionService {
 			sessionService.beginTransaction(userId);
 		}
 
-		return executeNativeQuery(session, sql, userId);
-	}
-
-	private SqlExecutionResult executeNonTransactionalQuery(String sql, String userId) {
-		if (sql.trim().toUpperCase().startsWith("SELECT")) {
-			Session session = sessionService.getSessionForUser(userId);
-			return executeNativeQuery(session, sql, userId);
-		} else {
-			try (Session tempSession = sessionFactory.openSession()) {
-				Transaction transaction = tempSession.beginTransaction();
-				try {
-					int result = tempSession.createNativeMutationQuery(sql).executeUpdate();
-					transaction.commit();
-					return SqlExecutionResult.success(
-							List.of(Map.of("affected_rows", result)),
-							"Non-transactional DML executed successfully"
-					);
-				} catch (HibernateException he) {
-					transaction.rollback();
-					return SqlExecutionResult.error("Execution failed: " + he.getMessage());
-				}
-			}
-		}
-	}
-
-	private SqlExecutionResult executeNativeQuery(Session session, String sql, String userId) {
 		if (isTransactionalQuery(sql)) {
 			int affectedRows = session.createNativeMutationQuery(sql).executeUpdate();
 			return SqlExecutionResult.success(
@@ -90,10 +58,21 @@ public class SqlExecutionService {
 					"DML executed successfully (transaction open for user: " + userId + ")"
 			);
 		} else {
-			List<Tuple> tuples = session.createNativeQuery(sql, Tuple.class).getResultList();
-			List<Map<String, Object>> result = convertResultToJson(tuples);
-			return SqlExecutionResult.success(result, "Query executed successfully");
+			return executeSelectionQuery(session, sql, userId);
 		}
+	}
+
+	private SqlExecutionResult executeNonTransactionalQuery(String sql, String userId) {
+		Session session = sessionService.getSessionForUser(userId);
+
+		return executeSelectionQuery(session, sql, userId);
+	}
+
+	private SqlExecutionResult executeSelectionQuery(Session session, String sql, String userId) {
+		List<Tuple> tuples = session.createNativeQuery(sql, Tuple.class).getResultList();
+		List<Map<String, Object>> result = convertResultToJson(tuples);
+
+		return SqlExecutionResult.success(result, "Query executed successfully");
 	}
 
 	private List<Map<String, Object>> convertResultToJson(List<Tuple> tuples) {
@@ -107,6 +86,7 @@ public class SqlExecutionService {
 			}
 			results.add(row);
 		}
+
 		return results;
 	}
 
@@ -138,6 +118,7 @@ public class SqlExecutionService {
 		Session session = sessionService.getSessionForUser(userId);
 		boolean sessionOpen = session != null && session.isOpen();
 		boolean hasTransaction = sessionService.hasActiveTransaction(userId);
+
 		return new TransactionStatus(userId, sessionOpen, hasTransaction);
 	}
 
