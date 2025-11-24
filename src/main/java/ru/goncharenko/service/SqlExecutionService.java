@@ -90,7 +90,7 @@ public class SqlExecutionService {
 		return results;
 	}
 
-	public SqlExecutionResult commitUserTransaction(String userId) throws SQLException {
+	public SqlExecutionResult commitUserTransaction(String userId) {
 		String message;
 		if (!hasNonCommitedTransaction(userId)) {
 			message = "No active transaction for user: " + userId;
