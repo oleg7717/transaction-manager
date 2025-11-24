@@ -1,15 +1,17 @@
 package ru.goncharenko.service;
 
-import org.springframework.jdbc.core.JdbcTemplate;
+import jakarta.persistence.Tuple;
+import jakarta.persistence.TupleElement;
+import org.hibernate.HibernateError;
+import org.hibernate.HibernateException;
+import org.hibernate.Session;
+import org.hibernate.SessionFactory;
+import org.hibernate.Transaction;
 import org.springframework.stereotype.Component;
 import ru.goncharenko.dto.SqlExecutionResult;
 import ru.goncharenko.dto.TransactionStatus;
-import ru.goncharenko.txn.TransactionService;
+import ru.goncharenko.txn.SessionService;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,26 +21,21 @@ import java.util.Set;
 
 @Component
 public class SqlExecutionService {
-
-	private final TransactionService transactionService;
-	private final JdbcTemplate jdbcTemplate;
-//	private static final Set<String> DML_KEYWORDS = Set.of("INSERT", "UPDATE", "DELETE", "MERGE");
-//	private static final Set<String> DDL_KEYWORDS = Set.of("CREATE", "ALTER", "DROP", "TRUNCATE");
+	private final SessionService sessionService;
+	private final SessionFactory sessionFactory;
 	private static final Set<String> TRANSACTIONAL_KEYWORDS = Set.of("INSERT", "UPDATE", "DELETE");
 
-	SqlExecutionService(TransactionService transactionService, JdbcTemplate jdbcTemplate) {
-		this.transactionService = transactionService;
-		this.jdbcTemplate = jdbcTemplate;
+	SqlExecutionService(SessionService sessionService, SessionFactory sessionFactory) {
+		this.sessionService = sessionService;
+		this.sessionFactory = sessionFactory;
 	}
 
 	public SqlExecutionResult executeQuery(String sql, String userId) {
-		String normalizedSql = sql.trim().toUpperCase();
-
 		try {
-			if (isTransactionalQuery(normalizedSql) || hasNonCommitedTransaction(userId)) {
+			if (isTransactionalQuery(sql) || hasNonCommitedTransaction(userId)) {
 				return executeTransactionalQuery(sql, userId);
 			} else {
-				return executeNonTransactionalQuery(sql);
+				return executeNonTransactionalQuery(sql, userId);
 			}
 		} catch (SQLException sqlException) {
 			return SqlExecutionResult.error("Execution failed: " + sqlException.getMessage());
@@ -46,57 +43,66 @@ public class SqlExecutionService {
 	}
 
 	private boolean isTransactionalQuery(String sql) {
-		return TRANSACTIONAL_KEYWORDS.stream().anyMatch(sql::startsWith);
+		return TRANSACTIONAL_KEYWORDS.stream().anyMatch(sql.trim().toUpperCase()::startsWith);
 	}
 
 	private boolean hasNonCommitedTransaction(String userId) {
-		return transactionService.hasActiveTransaction(userId);
+		return sessionService.hasActiveTransaction(userId);
 	}
 
 	private SqlExecutionResult executeTransactionalQuery(String sql, String userId) throws SQLException {
-		Connection userConnection = transactionService.getConnectionForUser(userId);
+		Session session = sessionService.getSessionForUser(userId);
 
-		try (PreparedStatement stmt = userConnection.prepareStatement(sql)) {
-			boolean isResultSet = stmt.execute();
+		if (!sessionService.hasActiveTransaction(userId)) {
+			sessionService.beginTransaction(userId);
+		}
 
-			if (isResultSet) {
-				try (ResultSet rs = stmt.getResultSet()) {
-					List<Map<String, Object>> results = convertResultSetToJson(rs);
-					return SqlExecutionResult.success(results, "Query executed successfully (transaction open)");
+		return executeNativeQuery(session, sql, userId);
+	}
+
+	private SqlExecutionResult executeNonTransactionalQuery(String sql, String userId) {
+		if (sql.trim().toUpperCase().startsWith("SELECT")) {
+			Session session = sessionService.getSessionForUser(userId);
+			return executeNativeQuery(session, sql, userId);
+		} else {
+			try (Session tempSession = sessionFactory.openSession()) {
+				Transaction transaction = tempSession.beginTransaction();
+				try {
+					int result = tempSession.createNativeMutationQuery(sql).executeUpdate();
+					transaction.commit();
+					return SqlExecutionResult.success(
+							List.of(Map.of("affected_rows", result)),
+							"Non-transactional DML executed successfully"
+					);
+				} catch (HibernateException he) {
+					transaction.rollback();
+					return SqlExecutionResult.error("Execution failed: " + he.getMessage());
 				}
-			} else {
-				int updateCount = stmt.getUpdateCount();
-				return SqlExecutionResult.success(
-						List.of(Map.of("affected_rows", updateCount)),
-						"DML executed successfully (transaction open)"
-				);
 			}
 		}
 	}
 
-	private SqlExecutionResult executeNonTransactionalQuery(String sql) {
-		if (sql.trim().toUpperCase().startsWith("SELECT")) {
-			List<Map<String, Object>> results = jdbcTemplate.queryForList(sql);
-			return SqlExecutionResult.success(results, "Query executed successfully");
-		} else {
-			int affectedRows = jdbcTemplate.update(sql);
+	private SqlExecutionResult executeNativeQuery(Session session, String sql, String userId) {
+		if (isTransactionalQuery(sql)) {
+			int affectedRows = session.createNativeMutationQuery(sql).executeUpdate();
 			return SqlExecutionResult.success(
 					List.of(Map.of("affected_rows", affectedRows)),
-					"Non-transactional DML executed successfully"
+					"DML executed successfully (transaction open for user: " + userId + ")"
 			);
+		} else {
+			List<Tuple> tuples = session.createNativeQuery(sql, Tuple.class).getResultList();
+			List<Map<String, Object>> result = convertResultToJson(tuples);
+			return SqlExecutionResult.success(result, "Query executed successfully");
 		}
 	}
 
-	private List<Map<String, Object>> convertResultSetToJson(ResultSet rs) throws SQLException {
+	private List<Map<String, Object>> convertResultToJson(List<Tuple> tuples) {
 		List<Map<String, Object>> results = new ArrayList<>();
-		ResultSetMetaData metaData = rs.getMetaData();
-		int columnCount = metaData.getColumnCount();
-
-		while (rs.next()) {
+		for (Tuple tuple : tuples) {
 			Map<String, Object> row = new LinkedHashMap<>();
-			for (int i = 1; i <= columnCount; i++) {
-				String columnName = metaData.getColumnLabel(i);
-				Object value = rs.getObject(i);
+			for (TupleElement<?> element : tuple.getElements()) {
+				String columnName = element.getAlias();
+				Object value = tuple.get(element);
 				row.put(columnName, value);
 			}
 			results.add(row);
@@ -109,7 +115,7 @@ public class SqlExecutionService {
 		if (!hasNonCommitedTransaction(userId)) {
 			message = "No active transaction for user: " + userId;
 		} else {
-			transactionService.commitTransaction(userId);
+			sessionService.commitTransaction(userId);
 			message = "Transaction commited successfully";
 		}
 
@@ -121,7 +127,7 @@ public class SqlExecutionService {
 		if (!hasNonCommitedTransaction(userId)) {
 			message = "No active transaction for user: " + userId;
 		} else {
-			transactionService.rollbackTransaction(userId);
+			sessionService.rollbackTransaction(userId);
 			message = "Transaction rolled back successfully";
 		}
 
@@ -129,7 +135,13 @@ public class SqlExecutionService {
 	}
 
 	public TransactionStatus getUserTransactionStatus(String userId) {
-		boolean hasTransaction = transactionService.hasActiveTransaction(userId);
-		return new TransactionStatus(userId, hasTransaction);
+		Session session = sessionService.getSessionForUser(userId);
+		boolean sessionOpen = session != null && session.isOpen();
+		boolean hasTransaction = sessionService.hasActiveTransaction(userId);
+		return new TransactionStatus(userId, sessionOpen, hasTransaction);
+	}
+
+	public void closeUserSession(String userId) {
+		sessionService.closeUserSession(userId);
 	}
 }

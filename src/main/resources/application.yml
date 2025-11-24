@@ -1,3 +1,5 @@
+server:
+  port: 8081
 spring:
   datasource:
     username: axioma
@@ -8,6 +10,11 @@ spring:
     show-sql: true
       #hibernate:
     #ddl-auto: update
+properties:
+  hibernate:
+    dialect: org.hibernate.dialect.PostgreSQLDialect
+    connection:
+      provider_disables_autocommit: false
   output:
     ansi:
       enabled: always
