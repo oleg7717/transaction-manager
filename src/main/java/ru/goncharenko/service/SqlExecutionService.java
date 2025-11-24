@@ -115,8 +115,7 @@ public class SqlExecutionService {
 	}
 
 	public TransactionStatus getUserTransactionStatus(String userId) {
-		Session session = sessionService.getSessionForUser(userId);
-		boolean sessionOpen = session != null && session.isOpen();
+		boolean sessionOpen = sessionService.hasActiveSession(userId);
 		boolean hasTransaction = sessionService.hasActiveTransaction(userId);
 
 		return new TransactionStatus(userId, sessionOpen, hasTransaction);

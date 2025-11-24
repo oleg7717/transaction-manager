@@ -78,6 +78,11 @@ public class SessionService {
 		});
 	}
 
+	public boolean hasActiveSession(String userId) {
+		Session session = userSessions.get(userId);
+		return session != null && session.isOpen();
+	}
+
 	public boolean hasActiveTransaction(String userId) {
 		Transaction transaction = userTransactions.get(userId);
 		return transaction != null && transaction.isActive();
