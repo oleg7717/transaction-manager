@@ -6,10 +6,10 @@ import java.time.Instant;
 
 @Getter
 public class TransactionStatus {
-	private String userId;
-	private boolean sessionOpen;
-	private boolean transactionActive;
-	private String timestamp;
+	private final String userId;
+	private final boolean sessionOpen;
+	private final boolean transactionActive;
+	private final String timestamp;
 
 	public TransactionStatus(String userId, boolean sessionOpen, boolean transactionActive) {
 		this.userId = userId;

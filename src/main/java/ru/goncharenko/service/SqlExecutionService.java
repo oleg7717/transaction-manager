@@ -58,17 +58,17 @@ public class SqlExecutionService {
 					"DML executed successfully (transaction open for user: " + userId + ")"
 			);
 		} else {
-			return executeSelectionQuery(session, sql, userId);
+			return executeSelectionQuery(session, sql);
 		}
 	}
 
 	private SqlExecutionResult executeNonTransactionalQuery(String sql, String userId) {
 		Session session = sessionService.getSessionForUser(userId);
 
-		return executeSelectionQuery(session, sql, userId);
+		return executeSelectionQuery(session, sql);
 	}
 
-	private SqlExecutionResult executeSelectionQuery(Session session, String sql, String userId) {
+	private SqlExecutionResult executeSelectionQuery(Session session, String sql) {
 		List<Tuple> tuples = session.createNativeQuery(sql, Tuple.class).getResultList();
 		List<Map<String, Object>> result = convertResultToJson(tuples);
 

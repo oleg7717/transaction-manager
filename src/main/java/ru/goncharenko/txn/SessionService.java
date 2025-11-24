@@ -18,7 +18,6 @@ public class SessionService {
 	private final SessionFactory sessionFactory;
 	private final Map<String, Session> userSessions = new ConcurrentHashMap<>();
 	private final Map<String, Transaction> userTransactions = new ConcurrentHashMap<>();
-	private final Map<String, Boolean> userTransactionStatus = new ConcurrentHashMap<>();
 
 	SessionService(SessionFactory sessionFactory) {
 		this.sessionFactory = sessionFactory;
@@ -34,21 +33,18 @@ public class SessionService {
 		});
 	}
 
-	public Transaction beginTransaction(String userId) {
-		return userTransactions.computeIfAbsent(userId, key -> {
+	public void beginTransaction(String userId) {
+		userTransactions.computeIfAbsent(userId, key -> {
 			Session session = getSessionForUser(userId);
-			Transaction transaction = session.beginTransaction();
-			userTransactionStatus.put(userId, true);
-			return transaction;
+			return session.beginTransaction();
 		});
 	}
 
-	public void commitTransaction(String userId) throws SQLException {
+	public void commitTransaction(String userId) {
 		Transaction transaction = userTransactions.get(userId);
 		if (transaction != null && transaction.isActive()) {
 			transaction.commit();
 			userTransactions.remove(userId);
-			userTransactionStatus.remove(userId);
 		}
 	}
 
@@ -57,7 +53,6 @@ public class SessionService {
 		if (transaction != null && transaction.isActive()) {
 			transaction.rollback();
 			userTransactions.remove(userId);
-			userTransactionStatus.remove(userId);
 		}
 	}
 
